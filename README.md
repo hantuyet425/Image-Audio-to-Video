@@ -1,34 +1,9 @@
-# Image + Audio to Video
+# Tạo video truyện với GitHub Actions
 
-Create an MP4 from one image and one audio file using GitHub Actions + FFmpeg.
+1. Upload **một ảnh** PNG/JPG/WebP vào thư mục gốc repo. Workflow chọn ảnh được commit gần nhất; cùng ảnh xuất hiện 3 giây đầu và 3 giây cuối.
+2. Thêm link tải trực tiếp HTTPS của các video nền vào `background_videos.txt`, mỗi dòng một link. Chỉ thêm link công khai được phép chia sẻ và sử dụng, vì repo có thể công khai.
+3. Actions > Run workflow: dán link audio, chọn độ phân giải. Chế độ mặc định `background` chọn ngẫu nhiên một video nền hợp lệ, cắt hoặc lặp lại đúng video đó tới đủ thời lượng. Âm thanh video nền bị bỏ. Chế độ `static` giữ ảnh suốt video (không cần link nền).
+4. Chọn giới hạn bitrate video (mặc định 1000 kbps; 500 tiết kiệm dung lượng, 2000/4000 chất lượng cao hơn).
+5. Tải artifact `output-video` chứa `output.mp4` khi merge thành công.
 
-## Before running
-
-1. Upload an image file (for example, `1.png`) to the repository's **root folder**. You can use different filenames for future images; do not rename it to `image.jpg`.
-2. Open **Actions** → **Build video from image + audio**.
-3. Click **Run workflow**.
-4. Fill in only these two fields:
-   - **Audio URL**: a direct-download link to the audio file.
-   - **Video resolution**: 360p, 480p, 720p, or 1080p.
-5. Start the workflow. It automatically uses the most recently committed image in the repository root. When it finishes, download `output-video` from the run's **Artifacts** section.
-
-Supported image formats include PNG, JPG/JPEG, WebP, BMP, GIF, and TIFF. Keep images in the repository root (not inside a folder). If there are several images, the workflow selects the one with the most recent commit.
-
-## Resolution mapping
-
-- 360p: 640×360
-- 480p: 854×480
-- 720p: 1280×720
-- 1080p: 1920×1080
-
-The video uses 30 FPS automatically. Its duration follows the audio duration. The image is scaled to fit while preserving aspect ratio; any remaining space is black.
-
-## Audio link requirements
-
-The URL must be accessible without signing in and should return the actual audio file, not an HTML preview page. Dropbox shared links may need `dl=1`; verify that the link downloads the complete file.
-
-The workflow checks the downloaded audio's file size, duration, and decodability. It stops with an error instead of producing a misleading short video if the host returns an incomplete file.
-
-## Note
-
-The image is stored in the repository when you upload it, so only upload an image you're comfortable keeping there. GitHub Actions artifacts are retained for 7 days.
+Audio phát liên tục từ đầu tới cuối. Hai đoạn ảnh 3 giây nằm trong thời lượng audio, không cộng thêm 6 giây. Với audio không quá 6 giây, toàn bộ là ảnh. Video đầu ra H.264, 24 fps, AAC 192 kbps. Mỗi job xử lý 10 phút (job cuối có thể ngắn hơn), tối đa 20 job song song tùy runner. Giới hạn ma trận 256 job; dung lượng ổ đĩa và artifact có thể giới hạn thực tế thấp hơn. Mỗi job chỉ render video; bước cuối ghép bằng stream copy và mux audio một lần. Chạy lại job lỗi dùng cùng video nền đã lưu trong artifact (3 ngày). Artifact thành phẩm giữ 7 ngày. Link phải trả về file video/audio thực, không phải HTML.

@@ -20,7 +20,7 @@ on:
         options: [background, static]
         default: background
       video_bitrate:
-        description: "Maximum video bitrate (kbps)"
+        description: "Maximum video bitrate (kbps); static automatically stays below 2 GB"
         required: true
         type: choice
         options: ['500', '1000', '2000', '4000']
@@ -31,7 +31,36 @@ permissions:
   actions: read
 
 jobs:
+  static:
+    name: Static image video (maximum 2 GB)
+    if: inputs.video_mode == 'static'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install FFmpeg if missing
+        run: command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - name: Build and validate full static video
+        env:
+          AUDIO_URL: ${{ inputs.audio_url }}
+          RESOLUTION: ${{ inputs.resolution }}
+          VIDEO_BITRATE: ${{ inputs.video_bitrate }}
+        run: python3 scripts/story_video.py static output.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: output-video
+          path: |
+            output.mp4
+            output-info.json
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+
   prepare:
+    if: inputs.video_mode != 'static'
     name: Prepare cover, narration and one background
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -79,6 +108,7 @@ jobs:
           overwrite: true
 
   render:
+    if: inputs.video_mode != 'static'
     name: Video ${{ matrix.id }} (10 minutes)
     needs: prepare
     runs-on: ubuntu-latest
@@ -114,6 +144,7 @@ jobs:
           overwrite: true
 
   merge:
+    if: inputs.video_mode != 'static'
     name: Join chunks and mux narration once
     runs-on: ubuntu-latest
     needs: [prepare, render]

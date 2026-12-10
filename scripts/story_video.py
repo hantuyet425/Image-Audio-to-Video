@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare, render 10-minute video-only chunks, and mux original narration once."""
+"""Build static videos under 2 GB or render and merge background chunks."""
 import argparse
 import json
 import math
@@ -203,14 +203,76 @@ def merge(out):
     Path("output-info.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     print(f"Final video: {actual_video:.3f}s, narration: {actual_audio:.3f}s", flush=True)
 
+
+# Decimal bytes: keep the delivered MP4 below 2 GB, including container overhead.
+STATIC_MAX_BYTES = 2_000_000_000
+STATIC_TARGET_BYTES = 1_800_000_000
+
+def static_rates(seconds, requested_kbps):
+    # Reserve 10% for AAC variation, MP4 metadata and loop boundaries.
+    total_bps = int(STATIC_TARGET_BYTES * 8 / seconds)
+    if total_bps < 56_000:
+        raise ValueError("Narration is too long for the 2 GB static-video limit")
+    audio_bps = min(192_000, total_bps - 8_000)
+    video_bps = min(requested_kbps * 1000, total_bps - audio_bps)
+    return video_bps, audio_bps
+
+def verify_static(out, seconds):
+    size = Path(out).stat().st_size
+    if size > STATIC_MAX_BYTES:
+        raise ValueError(f"Static video is {size:,} bytes; maximum is {STATIC_MAX_BYTES:,}. Nothing will be uploaded.")
+    info = probe(out)
+    actual_audio = duration(info, "audio")
+    actual_video = duration(info, "video")
+    if abs(actual_audio - seconds) > 0.15 or abs(actual_video - seconds) > 0.15:
+        raise ValueError(f"Duration mismatch: video {actual_video:.3f}s, audio {actual_audio:.3f}s, expected {seconds:.3f}s")
+    Path("output-info.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
+    print(f"Static video: {size / 1e9:.3f} GB; duration: {actual_audio:.3f}s; limit: 2 GB", flush=True)
+
+def static_video(out):
+    Path("story-media").mkdir(exist_ok=True)
+    image = latest(IMAGE_EXT)
+    url = os.environ.get("AUDIO_URL", "").strip()
+    audio = Path("input-audio") if url else latest(AUDIO_EXT)
+    if url:
+        download(url, audio)
+    seconds = duration(probe(audio), "audio")
+    if seconds <= 1:
+        raise ValueError("Audio must be longer than one second")
+    width, height = SIZES[os.environ["RESOLUTION"]]
+    requested = int(os.environ["VIDEO_BITRATE"])
+    if requested not in (500, 1000, 2000, 4000):
+        raise ValueError("Invalid bitrate")
+    video_bps, audio_bps = static_rates(seconds, requested)
+    print(f"Static cover: {image.name}; duration: {seconds:.3f}s; video cap: {video_bps} bps; audio: {audio_bps} bps", flush=True)
+    # Encode at most one minute of identical frames, then repeat compressed packets.
+    # Preserve the usual 24 fps and full narration without a matrix or chunk artifacts.
+    loop_frames = min(60 * FPS, math.ceil(seconds * FPS))
+    vf = f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p"
+    ff("-loop", "1", "-framerate", str(FPS), "-i", image,
+       "-map", "0:v:0", "-an", "-filter_threads", "2", "-vf", vf,
+       "-c:v", "libx264", "-preset", "veryfast", "-tune", "stillimage",
+       "-crf", "23", "-maxrate", str(video_bps), "-bufsize", str(video_bps * 2),
+       "-g", str(loop_frames), "-sc_threshold", "0", "-bf", "0", "-threads", "2",
+       "-frames:v", str(loop_frames), "-video_track_timescale", "24000",
+       "story-media/static-loop.mp4")
+    ff("-xerror", "-stream_loop", "-1", "-i", "story-media/static-loop.mp4", "-i", audio,
+       "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+       "-c:a", "aac", "-b:a", str(audio_bps), "-ar", "48000",
+       "-t", f"{seconds:.9f}", "-video_track_timescale", "24000",
+       "-movflags", "+faststart", out)
+    verify_static(out, seconds)
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("stage", choices=["prepare", "render", "merge"])
+    parser.add_argument("stage", choices=["prepare", "render", "merge", "static"])
     parser.add_argument("value", nargs="?")
     args = parser.parse_args()
     if args.stage == "prepare":
         prepare()
     elif args.stage == "render":
         render(args.value)
+    elif args.stage == "static":
+        static_video(args.value or "output.mp4")
     else:
         merge(args.value or "output.mp4")

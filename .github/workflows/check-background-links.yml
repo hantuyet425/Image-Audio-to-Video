@@ -1,0 +1,43 @@
+name: Check background video links
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - background_videos.txt
+      - .github/workflows/check-background-links.yml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify direct downloads and video streams
+        shell: bash
+        run: |
+          set -u
+          if ! command -v ffprobe >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg || exit 1
+          fi
+          failed=0
+          while IFS= read -r url; do
+            echo "Testing: $url"
+            rm -f candidate-video
+            if curl --fail --location --silent --show-error --retry 1 --connect-timeout 20 --max-time 240 --proto '=https' --proto-redir '=https' --output candidate-video "$url" && \
+               ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -show_entries format=duration,size -of json candidate-video > probe.json && \
+               python3 -c 'import json; p=json.load(open("probe.json")); s=p["streams"][0]; assert s.get("width",0)>0 and s.get("height",0)>0 and float(p["format"]["duration"])>1' && \
+               ffmpeg -v error -xerror -i candidate-video -map 0:v:0 -an -t 2 -f null -; then
+              echo "PASS: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+              cat probe.json
+            else
+              echo "FAIL: $url (not a downloadable valid video)" | tee -a "$GITHUB_STEP_SUMMARY"
+              failed=1
+            fi
+            rm -f candidate-video
+          done < <(sed -n -e 's/^# pending: //p' -e '/^https:\/\//p' background_videos.txt | sort -u)
+          exit "$failed"

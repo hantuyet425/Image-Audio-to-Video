@@ -1,2 +1,4 @@
 # Mỗi dòng một link tải trực tiếp HTTPS của video nền.
 # Chưa có link: chọn chế độ static để tạo video ảnh tĩnh.
+https://litter.catbox.moe/hicxgm5q1b2e7dr7.mp4
+# pending: https://gofile.io/d/xab3jz5a
